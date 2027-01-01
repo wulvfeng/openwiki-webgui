@@ -2474,3 +2474,145 @@ code.job-detail-v {
   max-height: 220px;
   overflow: auto;
 }
+
+/* --- job drawer visual upgrade (v0.5.0) --- */
+
+.settings-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.manage-inline-input,
+.settings-grid input,
+.settings-grid select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.settings-grid input:focus,
+.settings-grid select:focus,
+.manage-inline-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.job-hero {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.job-hero-percent {
+  font-size: 40px;
+  font-weight: 750;
+  line-height: 0.9;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(135deg, var(--accent), #9b6bff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.job-hero-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 2px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.job-hero-meta .job-stage-text {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.progress-track.big {
+  height: 10px;
+  border-radius: 999px;
+  margin-top: 10px;
+  border: none;
+}
+
+.progress-fill.big {
+  background: linear-gradient(90deg, var(--accent), #9b6bff);
+  position: relative;
+  overflow: hidden;
+  transition: width 0.45s ease;
+}
+
+.progress-fill.big::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  animation: owg-shine 1.5s linear infinite;
+}
+
+.progress-fill.big.failed {
+  background: var(--danger);
+}
+
+.progress-fill.big.failed::after {
+  display: none;
+}
+
+@keyframes owg-shine {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+.progress-track.big.indeterminate .progress-fill.big {
+  width: 38% !important;
+  animation: owg-indeterminate 1.3s ease-in-out infinite;
+}
+
+@keyframes owg-indeterminate {
+  0% { margin-left: -40%; }
+  100% { margin-left: 100%; }
+}
+
+.job-steps {
+  margin: 16px 0 0;
+}
+
+.job-step.current .job-step-dot {
+  animation: owg-step-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes owg-step-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(76, 125, 255, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(76, 125, 255, 0); }
+}
+
+.job-page-grid {
+  gap: 4px;
+}
+
+.job-page-cell {
+  width: 12px;
+  height: 12px;
+  border-radius: 3.5px;
+}
+
+.job-page-cell.active {
+  animation: owg-cell-blink 1s ease-in-out infinite;
+}
+
+@keyframes owg-cell-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.job-pages-legend {
+  margin-top: 8px;
+}
