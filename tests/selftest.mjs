@@ -224,7 +224,10 @@ await test('store: discovers projects, workspaces and missing wikis; persists ro
   cleanups.push(() => store.close())
   const wikis = store.listWikis()
   const names = wikis.map((wiki) => wiki.name).sort()
-  assert.deepEqual(names, ['proj-a', 'proj-c', 'sample-repo'])
+  assert.deepEqual(names, ['personal', 'proj-a', 'proj-c', 'sample-repo'])
+  const personal = wikis.find((wiki) => wiki.source === 'personal')
+  assert.ok(personal, 'personal brain is a built-in entry')
+  assert.equal(personal.title, '个人大脑')
   const sample = wikis.find((wiki) => wiki.name === 'sample-repo')
   assert.equal(sample.exists, true)
   assert.equal(sample.pageCount, 4)
@@ -312,6 +315,106 @@ await test('store: auto-discovers DSH workspace projects, dedups, ignores and gr
   assert.equal(store.findEntry(dshRepo).source, 'manual')
   assert.equal(store.removeRoot(dshRepo), true)
   assert.equal(store.findEntry(dshRepo).source, 'dsh', 'source falls back to dsh after manual removal')
+})
+
+await test('store: personal brain discovered from the OpenWiki home; can be disabled', async () => {
+  const { createStore } = await import('../lib/store.mjs')
+  const { write } = await import('./helpers.mjs')
+  const home = path.join(tmpRoot, 'personal-store-home')
+  const owHome = path.join(tmpRoot, 'fake-openwiki-home')
+  const wikiDir = path.join(owHome, 'wiki')
+  write(path.join(wikiDir, 'index.md'), '---\nokf_version: "0.1"\n---\n# Personal\n\n- [Note 笔记](note.md)\n')
+  write(path.join(wikiDir, 'note.md'), '---\ntype: note\ntitle: Note 笔记\n---\n\n# Note\n\n正文，回 [Home](index.md)。\n')
+  const prevEnv = process.env.OPENWIKI_CONFIG_DIR
+  process.env.OPENWIKI_CONFIG_DIR = owHome
+  try {
+    const store = createStore({ home, watch: false, logger: { warn() {} } })
+    cleanups.push(() => store.close())
+    const entry = store.listWikis().find((wiki) => wiki.source === 'personal')
+    assert.ok(entry, 'personal brain discovered')
+    assert.equal(entry.title, '个人大脑')
+    assert.equal(entry.exists, true)
+    assert.equal(entry.pageCount, 2)
+    assert.equal(entry.initialized, true)
+    assert.equal(entry.root, owHome)
+    assert.equal(entry.wikiDir, wikiDir)
+
+    const disabled = createStore({ home, personalWiki: false, watch: false, logger: { warn() {} } })
+    cleanups.push(() => disabled.close())
+    assert.equal(disabled.listWikis().some((wiki) => wiki.source === 'personal'), false)
+  } finally {
+    if (prevEnv === undefined) delete process.env.OPENWIKI_CONFIG_DIR
+    else process.env.OPENWIKI_CONFIG_DIR = prevEnv
+  }
+})
+
+await test('manage: status reads OpenWiki home state; cron/integrations/export via fake CLI', async () => {
+  const { createOpenwikiManage, INTEGRATION_HOSTS } = await import('../lib/openwiki-manage.mjs')
+  const fakeCli = path.resolve(HERE, 'fake-openwiki.mjs')
+  const home = path.join(tmpRoot, 'manage-home')
+  const owHome = path.join(tmpRoot, 'manage-openwiki-home')
+  const wikiDir = path.join(owHome, 'wiki')
+  const { write } = await import('./helpers.mjs')
+  write(path.join(wikiDir, 'index.md'), '---\nokf_version: "0.1"\n---\n# Personal\n\n正文。\n')
+  fs.mkdirSync(path.join(owHome, 'connectors', 'web-search-1'), { recursive: true })
+  fs.writeFileSync(path.join(owHome, 'connectors', 'web-search-1', 'config.json'), `${JSON.stringify({ provider: 'web-search' }, null, 2)}\n`)
+  fs.writeFileSync(path.join(owHome, 'wiki-workspaces.json'), `${JSON.stringify({
+    version: 1,
+    wikis: [{ id: 'repo-1', name: 'sample-repo', root: sampleRepo }],
+    workspaces: [{ id: 'ws-1', name: '主力仓库', wikiIds: ['repo-1'] }],
+    active: ['repo-1'],
+  }, null, 2)}\n`)
+  const prevEnv = process.env.OPENWIKI_CONFIG_DIR
+  process.env.OPENWIKI_CONFIG_DIR = owHome
+  try {
+    const manage = createOpenwikiManage({ openwikiCommand: fakeCli, logger: { warn() {} } })
+    assert.ok(INTEGRATION_HOSTS.includes('codex'))
+
+    const status = manage.status()
+    assert.equal(status.ok, true)
+    assert.equal(status.home, owHome)
+    assert.equal(status.personal.exists, true)
+    assert.equal(status.personal.pageCount, 1)
+    assert.equal(status.connectors.length, 1)
+    assert.equal(status.connectors[0].id, 'web-search-1')
+    assert.equal(status.connectors[0].hasConfig, true)
+    assert.equal(status.workspaces.available, true)
+    assert.equal(status.workspaces.workspaces[0].name, '主力仓库')
+    assert.equal(status.workspaces.wikis[0].name, 'sample-repo')
+
+    const cron = await manage.cronList()
+    assert.equal(cron.ok, true)
+    assert.equal(cron.count, 1)
+    assert.equal(cron.schedules.length, 1)
+    assert.equal(cron.schedules[0].connectorId, 'web-search-1')
+    assert.equal(cron.schedules[0].expression, '30 8 * * *')
+    assert.equal(cron.schedules[0].launchd, 'loaded')
+    assert.equal(cron.macWake.configured, false)
+
+    const paused = await manage.cronAction('pause')
+    assert.equal(paused.ok, true)
+    assert.match(paused.output, /Paused\s*:\s*web-search-1/)
+    assert.equal((await manage.cronAction('resume')).ok, true)
+    await assert.rejects(() => manage.cronAction('reboot'), /不支持的 cron 操作/)
+
+    const integrations = await manage.integrationsList()
+    assert.equal(integrations.ok, true)
+    const codex = integrations.integrations.find((row) => row.host === 'codex')
+    assert.equal(codex.status, 'installed')
+    const installed = await manage.integrationAction('install', 'codex')
+    assert.equal(installed.ok, true)
+    await assert.rejects(() => manage.integrationAction('install', 'vscode'), /不支持的宿主/)
+
+    const exportResult = await manage.exportWiki({ wikiDir: sampleWiki, name: 'sample repo', home })
+    assert.equal(exportResult.ok, true)
+    assert.ok(exportResult.files >= 3, `export produced files: ${exportResult.files}`)
+    assert.ok(exportResult.outDir.startsWith(home))
+    const exported = JSON.parse(fs.readFileSync(path.join(exportResult.outDir, 'pages.json'), 'utf8'))
+    assert.equal(exported.pages.length, 4)
+  } finally {
+    if (prevEnv === undefined) delete process.env.OPENWIKI_CONFIG_DIR
+    else process.env.OPENWIKI_CONFIG_DIR = prevEnv
+  }
 })
 
 await test('store: file watcher emits reload and invalidates the graph cache', async () => {

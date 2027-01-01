@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 — 2027-01-01
+
+- **OpenWiki 管理面板**（顶栏「管理」）：把 OpenWiki 官方 CLI 的运营能力图形化——
+  - **定时调度（cron）**：解析 `cron list`（计划块 + Mac Wake Window），展示暂停状态与 cron 表达式，一键暂停/恢复/删除全部，附原始输出；
+  - **摄取（ingest）**：`openwiki ingest <target>` 作为新任务类型接入任务抽屉（进度/日志/取消复用）；
+  - **集成（integrations）**：解析 `integrations list` TSV，9 个宿主（codex/claude/cursor…）安装状态矩阵 + 一键安装/卸载；
+  - **个人大脑**：`~/.openwiki/wiki` 作为内置项目自动出现（source `personal`），init/update 走 `openwiki personal --init/--update`（无需 Git 仓库）；连接器（`connectors/<id>` 配置/状态）只读展示；
+  - **Wiki 工作区**：直接读取 `wiki-workspaces.json`（`openwiki link` 的注册表），展示命名工作区与成员；
+  - **静态导出**：`openwiki visualize --export` 包装成按钮，产物写入 OpenWiki 主目录 `exports/`。
+- **启动参数表单**：初始化/增量更新前弹出参数确认（`--modelId` / `--language` / `--wiki-dir`），记忆上次输入；CLI 参数白名单校验。
+- `lib/openwiki-manage.mjs`：CLI 包装（cron/integrations/export）+ OpenWiki 主目录文件状态读取（连接器/工作区注册表/个人大脑），新增 `/api/openwiki/status`、`/api/cron`、`/api/integrations`、`/api/export` 路由（写操作沿用 Origin/Host CSRF 防护）。
+
 ## 0.3.1 — 2027-01-01
 
 - **修复「浏览器打开」**：DSH 面板与嵌入页的「新窗口打开」原本指向 DSH 同源路由，该地址受 DSH 本机令牌保护，系统浏览器打开会得到 401 页。现在按钮改为解析插件自身的回环独立服务地址（`http://127.0.0.1:<port>/openwiki/`，通过 `/api/health` 获取），点击即在系统浏览器中打开完整工作台，无需 DSH 登录；独立服务未启用（`listen: false`）时回退为原同源地址。按钮文案改为「浏览器打开 ↗」。

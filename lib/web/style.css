@@ -2329,3 +2329,148 @@ code.job-detail-v {
 .root-badge {
   flex: none;
 }
+
+/* --- job launch form & manage panel --- */
+
+.job-form-modal,
+.manage-modal {
+  width: min(720px, 100%);
+}
+
+.modal-form-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 6px 0 14px;
+}
+
+.field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field-label {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.field-row input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.field-row input:focus {
+  outline: none;
+  border-color: var(--accent, #4c7dff);
+}
+
+.manage-section {
+  border-top: 1px solid var(--border);
+  padding: 14px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.manage-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin: 0;
+}
+
+.manage-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.manage-card.slim {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.manage-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.connector-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.manage-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.manage-inline input,
+.manage-export-select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.kv-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.kv-label {
+  flex: none;
+  width: 130px;
+  color: var(--text-3);
+}
+
+.kv-value {
+  word-break: break-all;
+  font-size: 12px;
+}
+
+.raw-output {
+  margin: 8px 0 0;
+  padding: 10px;
+  background: var(--surface-3, var(--surface-2));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 220px;
+  overflow: auto;
+}

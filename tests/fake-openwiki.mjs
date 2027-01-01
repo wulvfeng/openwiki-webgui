@@ -19,6 +19,84 @@ const args = process.argv.slice(2)
 const kind = args.includes('--init') ? 'init' : args.includes('--update') ? 'update' : ''
 const cwd = process.cwd()
 
+// --- management subcommands used by lib/openwiki-manage.mjs tests ---
+const sub = args[0]
+if (sub === 'cron') {
+  if (args[1] === 'list') {
+    process.stdout.write([
+      '',
+      '==================',
+      'OpenWiki Schedules',
+      '==================',
+      '1 connector schedule configured',
+      '',
+      '------------------',
+      'Source : web-search',
+      'Connector : web-search-1',
+      '------------------',
+      '  Schedule : daily at 08:30',
+      '  Cron     : 30 8 * * *',
+      '  Launchd  : loaded',
+      '  Updated  : 2027-01-01T08:00:00.000Z',
+      '',
+      '----------------------',
+      'Mac Wake Window',
+      '----------------------',
+      '  Status : not configured',
+      '',
+      '',
+    ].join('\n'))
+    process.exit(0)
+  }
+  const action = args[1]
+  process.stdout.write(['', 'Cron update', '-----------', `  ${action === 'delete' ? 'Deleted' : action === 'pause' ? 'Paused' : 'Resumed'} : web-search-1`, '  Skipped  : none', ''].join('\n'))
+  process.exit(0)
+}
+if (sub === 'integrations') {
+  if (args[1] === 'list') {
+    process.stdout.write(['bob\tnot-installed\tIBM Bob', 'codex\tinstalled\tCodex', 'claude\tnot-installed\tClaude Code'].join('\n'))
+    process.exit(0)
+  }
+  const action = args[1]
+  const host = args[2] || ''
+  if (!['bob', 'codex', 'claude'].includes(host)) {
+    process.stderr.write(`fake-openwiki: unknown integration host ${host}\n`)
+    process.exit(2)
+  }
+  process.stdout.write(`fake-openwiki: ${action} ${host} ok\n`)
+  process.exit(0)
+}
+if (sub === 'visualize') {
+  const exportIndex = args.indexOf('--export')
+  const wikiDir = args[1] && !args[1].startsWith('--') ? args[1] : 'openwiki'
+  if (exportIndex === -1 || !args[exportIndex + 1]) {
+    process.stderr.write('fake-openwiki: visualize requires --export <dir>\n')
+    process.exit(2)
+  }
+  const outDir = args[exportIndex + 1]
+  const pages = []
+  const walk = (dir) => {
+    let dirents = []
+    try {
+      dirents = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of dirents) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'INSTRUCTIONS.md' && entry.name !== 'log.md') pages.push(entry.name)
+    }
+  }
+  walk(wikiDir)
+  fs.mkdirSync(outDir, { recursive: true })
+  fs.writeFileSync(path.join(outDir, 'index.html'), '<!doctype html><title>fake export</title>\n', 'utf8')
+  fs.mkdirSync(path.join(outDir, 'assets'), { recursive: true })
+  fs.writeFileSync(path.join(outDir, 'assets', 'app.js'), '/* fake */\n', 'utf8')
+  fs.writeFileSync(path.join(outDir, 'pages.json'), `${JSON.stringify({ pages }, null, 2)}\n`, 'utf8')
+  process.exit(0)
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
