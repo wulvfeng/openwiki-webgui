@@ -1,0 +1,4 @@
+# openwiki-webgui bundle layer: inserts the OpenWiki workbench plugin.
+- insert:
+    - id: openwiki-webgui
+      name: 'openwiki-webgui'

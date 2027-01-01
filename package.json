@@ -1,0 +1,64 @@
+{
+  "name": "openwiki-webgui",
+  "version": "0.3.0",
+  "description": "OpenWiki web workbench and DeepSeek Harness plugin: browse, search and graph OpenWiki wikis, monitor project freshness, and run init/incremental updates with live progress.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./plugin/index.js",
+  "bin": {
+    "openwiki-webgui": "./bin/openwiki-webgui.mjs"
+  },
+  "exports": {
+    ".": "./plugin/index.js",
+    "./client": "./plugin/client.cjs",
+    "./hub": "./lib/hub.mjs",
+    "./cordis.patch.yml": "./plugin/cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "plugin",
+    "lib",
+    "bin",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node ./bin/openwiki-webgui.mjs serve",
+    "serve": "node ./bin/openwiki-webgui.mjs serve",
+    "test": "node ./tests/selftest.mjs"
+  },
+  "keywords": [
+    "openwiki",
+    "wiki",
+    "knowledge-base",
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": "^0.4.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./plugin/cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "author": {
+    "name": "wulvfeng",
+    "email": "1561118966@qq.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wulvfeng/openwiki-webgui.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wulvfeng/openwiki-webgui/issues"
+  },
+  "homepage": "https://github.com/wulvfeng/openwiki-webgui#readme"
+}
