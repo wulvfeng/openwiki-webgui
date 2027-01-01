@@ -61,7 +61,27 @@ window.__ModuleLoader__.load({
     /** Main slot panel: a compact header + the embedded OpenWiki workbench. */
     function OpenWikiPanel() {
       const [frameKey, setFrameKey] = React.useState(0)
+      const [externalUrl, setExternalUrl] = React.useState('')
       const src = ROUTE + '/?embed=1'
+
+      // The same-origin route is gated by the DSH host token, so a plain
+      // browser tab cannot open it. The plugin also serves the identical
+      // workbench on its own loopback port; prefer that URL for "open in
+      // browser". When it is unavailable (listen: false), fall back to the
+      // same-origin URL.
+      React.useEffect(function () {
+        var aborted = false
+        fetch(ROUTE + '/api/health')
+          .then(function (res) { return res.ok ? res.json() : null })
+          .then(function (info) {
+            if (!aborted && info && info.ok && info.url && info.port && info.basePath) {
+              setExternalUrl(info.url + info.basePath + '/')
+            }
+          })
+          .catch(function () {})
+        return function () { aborted = true }
+      }, [])
+
       return h(
         'div',
         {
@@ -102,8 +122,16 @@ window.__ModuleLoader__.load({
             ),
             h(
               'a',
-              { href: src, target: '_blank', rel: 'noopener noreferrer', title: '在新标签页中打开完整工作台', style: actionStyle },
-              '新窗口打开 ↗',
+              {
+                href: externalUrl || src,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                title: externalUrl
+                  ? '在系统浏览器中打开独立工作台（' + externalUrl + '，无需 DSH 登录）'
+                  : '在新标签页中打开完整工作台',
+                style: actionStyle,
+              },
+              '浏览器打开 ↗',
             ),
           ),
         ),

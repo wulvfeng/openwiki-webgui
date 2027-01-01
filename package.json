@@ -1,6 +1,6 @@
 {
   "name": "openwiki-webgui",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "OpenWiki web workbench and DeepSeek Harness plugin: browse, search and graph OpenWiki wikis, monitor project freshness, and run init/incremental updates with live progress.",
   "type": "module",
   "license": "MIT",

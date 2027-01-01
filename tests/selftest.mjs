@@ -917,6 +917,7 @@ await test('DSH web client bundle: registers sidebar entry + panel with iframe',
   const fakeReact = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
     useState: (initial) => [initial, () => {}],
+    useEffect: (effect) => { try { const cleanup = effect(); if (typeof cleanup === 'function') cleanups.push(cleanup) } catch { /* noop */ } },
   }
   const runBundle = new Function('window', 'require', source)
   runBundle(fakeWindow, (name) => {
