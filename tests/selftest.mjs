@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { splitFrontmatter } from '../lib/frontmatter.mjs'
-import { pickRunningProjectTarget, runningProjectJobs, findProjectWikiForJob } from '../lib/web/resume.mjs'
+import { pickPausedProjectTarget, pickRunningProjectTarget, pausedProjectJobs, runningProjectJobs, findProjectWikiForJob } from '../lib/web/resume.mjs'
 import { buildGraphFixture } from './helpers.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -770,7 +770,7 @@ await test('jobs: failures, cancel, concurrency guard and restart history', asyn
   const cancelAgain = await rawRequest({ port, path: `/api/jobs/${slowJob.id}/cancel`, method: 'POST' })
   assert.equal(cancelAgain.status, 409)
 
-  // restarting with a persisted "running" job marks it interrupted
+  // restarting with a persisted "running" job auto-pauses it (process gone)
   fs.writeFileSync(
     path.join(home, 'jobs.json'),
     JSON.stringify({
@@ -799,8 +799,10 @@ await test('jobs: failures, cancel, concurrency guard and restart history', asyn
   const history = JSON.parse((await rawRequest({ port: port2, path: '/api/jobs' })).body)
   const restarted = history.jobs.find((job) => job.id === 'job_restart')
   assert.ok(restarted)
-  assert.equal(restarted.status, 'interrupted')
-  assert.match(restarted.error, /服务重启/)
+  assert.equal(restarted.status, 'paused')
+  assert.equal(restarted.stage, '已暂停')
+  assert.equal(restarted.error, '')
+  assert.match(restarted.progress.message, /服务已关闭|自动暂停/)
   assert.equal(restarted.percent, 40)
   assert.equal(restarted.progress.completedCount, 2)
   await hub2.stop()
@@ -1160,6 +1162,23 @@ await test('workbench re-entry: picks the latest running init/update project and
     { id: 'second', kind: 'update', status: 'running', wikiId: 'b', startedAt: '2027-01-02T10:00:00.000Z' },
   ], wikis)
   assert.equal(tied.job.id, 'first')
+
+  // Paused project jobs are picked only for the fresh-entry fallback, never as
+  // a still-running target (and never for repeated tab focus switches).
+  const pausedJobs = [
+    { id: 'paused-old', kind: 'update', status: 'paused', wikiId: 'a', root: 'C:\\work\\alpha', startedAt: '2027-01-02T11:00:00.000Z' },
+    { id: 'paused-new', kind: 'init', status: 'paused', wikiId: 'c', root: '/srv/gamma', startedAt: '2027-01-02T11:05:00.000Z' },
+    { id: 'paused-ingest', kind: 'ingest', status: 'paused', wikiId: 'b', root: 'D:/Work/Beta', startedAt: '2027-01-02T11:09:00.000Z' },
+  ]
+  assert.equal(pickRunningProjectTarget(pausedJobs, wikis), null)
+  assert.equal(pausedProjectJobs(pausedJobs)[0].id, 'paused-new')
+  assert.equal(pickPausedProjectTarget(pausedJobs, wikis).job.id, 'paused-new')
+  assert.equal(pickPausedProjectTarget(pausedJobs, wikis).wiki.id, 'c')
+  assert.equal(pickPausedProjectTarget(jobs, wikis), null)
+  assert.equal(pickPausedProjectTarget(null, wikis), null)
+  assert.deepEqual(pausedProjectJobs(null), [])
+  // Running jobs stay the preferred target even if a paused job is newer.
+  assert.equal(pickRunningProjectTarget([...pausedJobs, ...jobs], wikis).job.id, 'newer-update')
 })
 
 await test('CLI: list/add/remove/status against an isolated home', async () => {
@@ -5137,6 +5156,156 @@ try { fs.rmSync(stateFile, { force: true }) } catch {}
     'finalizing progress log appears',
   )
   await hub.stop()
+})
+
+await test('bugfix r14-1: stopping the hub synchronously reaps wrapper process trees', async () => {
+  const { createHub } = await import('../lib/hub.mjs')
+  const repo = makeGitRepo(path.join(tmpRoot, 'tree-repo'), '5'.repeat(40))
+  const pidFile = path.join(tmpRoot, 'tree-pids.json')
+  const wrapper = path.join(tmpRoot, 'wrapper-tree-cli.mjs')
+  fs.writeFileSync(
+    wrapper,
+    [
+      "import { spawn } from 'node:child_process'",
+      "import fs from 'node:fs'",
+      "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })",
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify({ wrapper: process.pid, child: child.pid }), 'utf8')`,
+      "process.stdout.write('Planning repository wiki\\n')",
+      'setInterval(() => {}, 1000)',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  const hub = createHub({
+    home: path.join(tmpRoot, 'tree-home'),
+    roots: [repo],
+    port: 5088,
+    watch: false,
+    openwikiCommand: wrapper,
+    logger: { info() {}, warn() {} },
+  })
+  cleanups.push(() => hub.stop())
+  const { port } = await hub.start()
+  const wikis = JSON.parse((await rawRequest({ port, path: '/api/wikis' })).body).wikis
+  const wiki = wikis.find((item) => item.name === 'tree-repo')
+  assert.ok(wiki, 'tree repo listed')
+  const res = await rawRequest({ port, path: '/api/jobs', method: 'POST', body: { project: wiki.id, kind: 'init' } })
+  assert.equal(res.status, 202, res.body)
+  assert.ok(await waitFor(() => fs.existsSync(pidFile), 5000), 'wrapper wrote its process ids')
+  const pids = JSON.parse(fs.readFileSync(pidFile, 'utf8'))
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  assert.ok(alive(pids.wrapper) && alive(pids.child), 'wrapper and grandchild are running')
+  await hub.stop()
+  if (process.platform === 'win32') {
+    // dispose() must kill the whole tree before returning: an async taskkill
+    // would be lost with the host process and orphan cmd.exe -> node.exe.
+    assert.equal(alive(pids.wrapper), false, 'wrapper process is terminated when the hub stops')
+    assert.equal(alive(pids.child), false, 'grandchild process is terminated when the hub stops')
+  } else {
+    assert.ok(await waitFor(() => !alive(pids.wrapper) && !alive(pids.child), 3000), 'process tree is terminated when the hub stops')
+  }
+})
+
+await test('jobs: pause keeps the checkpoint and resumes; service stop auto-pauses', async () => {
+  const { createHub } = await import('../lib/hub.mjs')
+  const fakeCli = path.join(HERE, 'fake-openwiki.mjs')
+  const repo = buildGraphFixture(makeGitRepo(path.join(tmpRoot, 'pause-repo'), '6'.repeat(40)))
+  fs.writeFileSync(path.join(repo, '__fake_slow__'), '1')
+  const home = path.join(tmpRoot, 'pause-home')
+  const runWikiFile = path.join(repo, 'openwiki', '.run.json')
+  const hub = createHub({ home, roots: [repo], port: 5090, watch: false, openwikiCommand: fakeCli, logger: { info() {}, warn() {} } })
+  cleanups.push(() => hub.stop())
+  const { port } = await hub.start()
+  const wikis = JSON.parse((await rawRequest({ port, path: '/api/wikis' })).body).wikis
+  const wiki = wikis.find((item) => item.name === 'pause-repo')
+  assert.ok(wiki && wiki.initialized, 'pause repo listed and initialized')
+
+  const started = JSON.parse((await rawRequest({ port, path: '/api/jobs', method: 'POST', body: { project: wiki.id, kind: 'update' } })).body).job
+  assert.equal(started.status, 'running')
+  assert.ok(await waitFor(() => fs.existsSync(runWikiFile), 5000), 'fake CLI wrote its run checkpoint')
+  await sleep(200)
+  const pauseRes = await rawRequest({ port, path: `/api/jobs/${started.id}/pause`, method: 'POST' })
+  assert.equal(pauseRes.status, 200, pauseRes.body)
+  assert.match(JSON.parse(pauseRes.body).job.progress.message, /正在暂停/)
+  const paused = await waitJob(port, started.id, (job) => job.status !== 'running', 6000)
+  assert.equal(paused.status, 'paused')
+  assert.equal(paused.stage, '已暂停')
+  assert.equal(paused.error, '')
+  assert.match(paused.progress.message, /暂停/)
+  assert.ok(paused.percent > 0)
+  assert.ok(fs.existsSync(runWikiFile), 'pause keeps .run.json for the next run')
+  assert.equal((await rawRequest({ port, path: `/api/jobs/${started.id}/pause`, method: 'POST' })).status, 409)
+  assert.equal((await rawRequest({ port, path: `/api/jobs/${started.id}/cancel`, method: 'POST' })).status, 409)
+
+  // Starting the same update again resumes from the kept checkpoint and finishes.
+  const resumedRes = await rawRequest({ port, path: '/api/jobs', method: 'POST', body: { project: wiki.id, kind: 'update' } })
+  assert.equal(resumedRes.status, 202, resumedRes.body)
+  const resumedJob = JSON.parse(resumedRes.body).job
+  const finished = await waitJob(port, resumedJob.id, (job) => job.status !== 'running', 12000)
+  assert.equal(finished.status, 'succeeded', finished.error)
+  assert.equal(fs.existsSync(runWikiFile), false, 'a finished update clears its checkpoint')
+
+  // Stopping the service while a job runs pauses it automatically instead of
+  // cancelling it or leaving a stale "running" record.
+  const beforeStop = JSON.parse((await rawRequest({ port, path: '/api/jobs', method: 'POST', body: { project: wiki.id, kind: 'update' } })).body).job
+  assert.equal(beforeStop.status, 'running')
+  assert.ok(await waitFor(() => fs.existsSync(runWikiFile), 5000), 'second run wrote its checkpoint')
+  await hub.stop()
+  assert.ok(fs.existsSync(runWikiFile), 'service stop keeps the resumable checkpoint')
+  const hub2 = createHub({ home, roots: [repo], port: 5091, watch: false, openwikiCommand: fakeCli, logger: { info() {}, warn() {} } })
+  cleanups.push(() => hub2.stop())
+  const { port: port2 } = await hub2.start()
+  const restarted = JSON.parse((await rawRequest({ port: port2, path: `/api/jobs/${beforeStop.id}` })).body).job
+  assert.equal(restarted.status, 'paused')
+  assert.equal(restarted.stage, '已暂停')
+  assert.equal(restarted.error, '')
+  assert.match(restarted.progress.message, /服务已关闭|自动暂停/)
+  assert.ok(restarted.percent > 0)
+  await hub2.stop()
+})
+
+await test('jobs: paused init after partial pages resumes with --init instead of being rejected', async () => {
+  const { createHub } = await import('../lib/hub.mjs')
+  const fakeCli = path.join(HERE, 'fake-openwiki.mjs')
+  const repo = makeGitRepo(path.join(tmpRoot, 'pause-init-repo'), '7'.repeat(40))
+  fs.writeFileSync(path.join(repo, '__fake_slow__'), '1')
+  const hub = createHub({
+    home: path.join(tmpRoot, 'pause-init-home'),
+    roots: [repo],
+    port: 5092,
+    watch: false,
+    openwikiCommand: fakeCli,
+    logger: { info() {}, warn() {} },
+  })
+  cleanups.push(() => hub.stop())
+  const { port } = await hub.start()
+  let wikis = JSON.parse((await rawRequest({ port, path: '/api/wikis' })).body).wikis
+  const wiki = wikis.find((item) => item.name === 'pause-init-repo')
+  assert.ok(wiki && !wiki.initialized, 'fresh repo starts uninitialized')
+  const started = JSON.parse((await rawRequest({ port, path: '/api/jobs', method: 'POST', body: { project: wiki.id, kind: 'init' } })).body).job
+  assert.equal(started.status, 'running')
+  const firstPage = path.join(repo, 'openwiki', 'index.md')
+  assert.ok(await waitFor(() => fs.existsSync(firstPage), 8000), 'fake init generated its first page')
+  const pauseRes = await rawRequest({ port, path: `/api/jobs/${started.id}/pause`, method: 'POST' })
+  assert.equal(pauseRes.status, 200, pauseRes.body)
+  const paused = await waitJob(port, started.id, (job) => job.status !== 'running', 6000)
+  assert.equal(paused.status, 'paused')
+  assert.ok(fs.existsSync(path.join(repo, 'openwiki', '.run.json')), 'init checkpoint is kept')
+  wikis = JSON.parse((await rawRequest({ port, path: '/api/wikis' })).body).wikis
+  assert.equal(wikis.find((item) => item.name === 'pause-init-repo').initialized, true, 'partial pages make the project initialized')
+  const resumeRes = await rawRequest({ port, path: '/api/jobs', method: 'POST', body: { project: wiki.id, kind: 'init' } })
+  assert.equal(resumeRes.status, 202, resumeRes.body)
+  const resumedJob = JSON.parse(resumeRes.body).job
+  assert.equal(resumedJob.kind, 'init')
+  const finished = await waitJob(port, resumedJob.id, (job) => job.status !== 'running', 15000)
+  assert.equal(finished.status, 'succeeded', finished.error)
 })
 
 await cleanup()

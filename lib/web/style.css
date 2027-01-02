@@ -2159,6 +2159,7 @@ code.job-detail-v {
 }
 
 .job-dot.cancelled,
+.job-dot.paused,
 .job-dot.interrupted {
   background: var(--warn);
 }
