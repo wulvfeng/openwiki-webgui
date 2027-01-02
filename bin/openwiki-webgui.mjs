@@ -96,10 +96,13 @@ function openBrowser(url) {
   }
 }
 
-function probeHealth(port, timeoutMs = 1500) {
+function probeHealth(port, basePath = '', timeoutMs = 1500) {
   return new Promise((resolve) => {
+    // runtime.json may record a mount prefix (e.g. `/openwiki` for the DSH
+    // plugin); the health endpoint lives under that prefix, not at the root.
+    const prefix = String(basePath || '').trim().replace(/\/+$/, '')
     const request = http.get(
-      { host: '127.0.0.1', port, path: '/api/health', timeout: timeoutMs, headers: { accept: 'application/json' }, agent: false },
+      { host: '127.0.0.1', port, path: `${prefix}/api/health`, timeout: timeoutMs, headers: { accept: 'application/json' }, agent: false },
       (response) => {
         let body = ''
         response.setEncoding('utf8')
@@ -252,7 +255,7 @@ async function commandStatus(flags) {
     process.exitCode = 1
     return
   }
-  const health = await probeHealth(runtime.port)
+  const health = await probeHealth(runtime.port, runtime.basePath || '')
   if (!health) {
     console.log(`状态文件记录端口 ${runtime.port}，但服务没有响应（可能已退出）。`)
     process.exitCode = 1
