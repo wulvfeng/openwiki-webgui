@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { splitFrontmatter } from '../lib/frontmatter.mjs'
+import { pickRunningProjectTarget, runningProjectJobs, findProjectWikiForJob } from '../lib/web/resume.mjs'
 import { buildGraphFixture } from './helpers.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -831,6 +832,11 @@ await test('hub HTTP: API, static assets, host guard, roots add/remove, SSE relo
   assert.equal(appJs.status, 200)
   assert.match(appJs.headers['content-type'], /javascript/)
   assert.ok(appJs.body.length > 10000)
+  assert.match(appJs.body, /from '\.\/resume\.mjs'/, 'app imports the re-entry selection helper')
+  const resumeJs = await rawRequest({ port, path: '/resume.mjs' })
+  assert.equal(resumeJs.status, 200)
+  assert.match(resumeJs.headers['content-type'], /javascript/)
+  assert.match(resumeJs.body, /pickRunningProjectTarget/)
   assert.equal((await rawRequest({ port, path: '/style.css' })).status, 200)
   assert.equal((await rawRequest({ port, path: '/nope.txt' })).status, 404)
 
@@ -924,6 +930,7 @@ await test('hub: base path mounting mirrors the DSH route (/openwiki)', async ()
   assert.equal(html.status, 200)
   assert.match(html.body, /OpenWiki WebGUI/)
   assert.equal((await rawRequest({ port, path: '/openwiki/app.js' })).status, 200)
+  assert.equal((await rawRequest({ port, path: '/openwiki/resume.mjs' })).status, 200)
   const wikis = JSON.parse((await rawRequest({ port, path: '/openwiki/api/wikis' })).body)
   assert.equal(wikis.ok, true)
   assert.equal(wikis.basePath, '/openwiki')
@@ -1101,6 +1108,58 @@ await test('DSH web client bundle: registers sidebar entry + panel with iframe',
   assert.match(flattened, /iframe/)
   assert.ok(sidebar.component({}))
   for (const dispose of cleanups) dispose()
+})
+
+await test('workbench re-entry: picks the latest running init/update project and falls back safely', () => {
+  const wikis = [
+    { id: 'a', root: 'C:\\work\\alpha' },
+    { id: 'b', root: 'D:/Work/Beta/' },
+    { id: 'c', root: '/srv/gamma' },
+  ]
+  const jobs = [
+    { id: 'older-init', kind: 'init', status: 'running', wikiId: 'a', root: 'C:\\work\\alpha', startedAt: '2027-01-02T10:00:00.000Z' },
+    { id: 'newer-update', kind: 'update', status: 'running', wikiId: 'b', root: 'D:/Work/Beta', startedAt: '2027-01-02T10:05:00.000Z' },
+    { id: 'newest-ingest', kind: 'ingest', status: 'running', wikiId: 'c', root: '/srv/gamma', startedAt: '2027-01-02T10:09:00.000Z' },
+    { id: 'done-update', kind: 'update', status: 'succeeded', wikiId: 'c', root: '/srv/gamma', startedAt: '2027-01-02T10:10:00.000Z' },
+    { id: 'cancelled-update', kind: 'update', status: 'cancelled', wikiId: 'a', root: 'C:\\work\\alpha', startedAt: '2027-01-02T10:11:00.000Z' },
+  ]
+  const picked = pickRunningProjectTarget(jobs, wikis)
+  assert.ok(picked, 'expected a running project target')
+  assert.equal(picked.job.id, 'newer-update', 'newest running init/update wins; ingest and finished jobs are ignored')
+  assert.equal(picked.wiki.id, 'b')
+
+  // Input order must not matter: ordering is by startedAt.
+  assert.equal(runningProjectJobs([...jobs].reverse())[0].id, 'newer-update')
+  assert.deepEqual(runningProjectJobs([...jobs, { id: 'bad', kind: 'update', status: 'running', startedAt: 'not-a-date' }]).map((job) => job.id).slice(-1), ['bad'])
+  assert.deepEqual(runningProjectJobs([...jobs, { id: 'no-date', kind: 'update', status: 'running' }]).map((job) => job.id), ['newer-update', 'older-init', 'no-date'])
+
+  // Fallback by project root when the job's stored id no longer matches.
+  const remapped = findProjectWikiForJob(wikis, { wikiId: 'removed-id', root: 'd:\\WORK\\beta\\' })
+  assert.equal(remapped.id, 'b', 'Windows root matching normalizes slash and case')
+
+  // Latest running job references a project that is no longer listed -> next latest valid one.
+  const missingLatest = [
+    ...jobs,
+    { id: 'orphan-update', kind: 'update', status: 'running', wikiId: 'gone', root: '/tmp/gone', startedAt: '2027-01-02T10:20:00.000Z' },
+  ]
+  const fallback = pickRunningProjectTarget(missingLatest, wikis)
+  assert.equal(fallback.job.id, 'newer-update')
+  assert.equal(fallback.wiki.id, 'b')
+
+  // No running init/update (only ingest or finished jobs) -> no forced switch.
+  const idleJobs = jobs.filter((job) => job.id === 'newest-ingest' || job.id === 'done-update' || job.id === 'cancelled-update')
+  assert.equal(pickRunningProjectTarget(idleJobs, wikis), null)
+  assert.equal(pickRunningProjectTarget([], wikis), null)
+  assert.equal(pickRunningProjectTarget(jobs, []), null)
+  assert.equal(pickRunningProjectTarget(null, wikis), null)
+  assert.deepEqual(runningProjectJobs(null), [])
+
+  // Ties keep the incoming order (backend lists newest jobs first).
+  const tied = pickRunningProjectTarget([
+    { id: 'first', kind: 'update', status: 'running', wikiId: 'a', startedAt: '2027-01-02T10:00:00.000Z' },
+    { id: 'second', kind: 'update', status: 'running', wikiId: 'b', startedAt: '2027-01-02T10:00:00.000Z' },
+  ], wikis)
+  assert.equal(tied.job.id, 'first')
 })
 
 await test('CLI: list/add/remove/status against an isolated home', async () => {
@@ -5002,6 +5061,7 @@ writeJson(stateFile, {
   plan: { pages: [{ path: 'index.md', title: 'Home', status: 'complete' }, { path: 'concepts/alpha.md', title: 'Alpha', status: 'complete' }, { path: 'concepts/beta.md', title: 'Beta', status: 'complete' }] },
 })
 await sleep(350)
+await sleep(900)
 writeJson(path.join(wikiDir, '.last-update.json'), {
   updatedAt: new Date().toISOString(),
   command: 'update',
@@ -5026,7 +5086,13 @@ try { fs.rmSync(stateFile, { force: true }) } catch {}
   const deadline = Date.now() + 15000
   while (Date.now() < deadline) {
     const job = JSON.parse((await rawRequest({ port, path: `/api/jobs/${jobId}` })).body).job
-    observed.push({ status: job.status, phase: job.phase, message: job.progress && job.progress.message, percent: job.percent })
+    observed.push({
+      status: job.status,
+      phase: job.phase,
+      message: job.progress && job.progress.message,
+      percent: job.percent,
+      logs: (job.logs || []).map((line) => line.text),
+    })
     if (job.status !== 'running') {
       done = job
       break
@@ -5049,6 +5115,27 @@ try { fs.rmSync(stateFile, { force: true }) } catch {}
   )
   const duringPlanning = observed.filter((item) => item.phase === 'planning')
   assert.ok(duringPlanning.every((item) => !/正在启动/.test(String(item.message || ''))), 'planning never keeps the startup placeholder')
+  const runningSnapshots = observed.filter((item) => item.status === 'running')
+  assert.ok(
+    runningSnapshots.some((item) => item.logs.some((line) => /进度：启动 openwiki/.test(line))),
+    'startup progress log appears immediately',
+  )
+  assert.ok(
+    runningSnapshots.some((item) => item.logs.some((line) => /进度：正在分析仓库并规划页面清单/.test(line))),
+    'planning progress log appears before process exit (stdout is silent)',
+  )
+  assert.ok(
+    runningSnapshots.some((item) => item.logs.some((line) => /进度：页面计划已生成，共 3 页/.test(line))),
+    'page plan progress log appears',
+  )
+  assert.ok(
+    runningSnapshots.some((item) => item.logs.some((line) => /进度：已完成页面：concepts\/alpha\.md/.test(line))),
+    `page completion progress log appears during run: ${JSON.stringify(runningSnapshots.map((i) => i.logs.slice(-5)))}`,
+  )
+  assert.ok(
+    runningSnapshots.some((item) => item.logs.some((line) => /进度：已完成全部 3 \/ 3 页/.test(line))),
+    'finalizing progress log appears',
+  )
   await hub.stop()
 })
 
